@@ -1,0 +1,56 @@
+services:
+
+  restate:
+    image: docker.restate.dev/restatedev/restate:latest
+    ports:
+      - "8080:8080"
+      - "9070:9070"
+      - "9090:9090"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:9070/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+      start_period: 10s
+
+  # Built from local source — no pre-built image needed.
+  local-service:
+    build: .
+    command: go run ./service/
+    ports:
+      - "9080:9080"
+    environment:
+      - PORT=9080
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f --http2-prior-knowledge http://localhost:9080/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 20s
+
+  registrar:
+    image: curlimages/curl:latest
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        curl -f -X POST http://restate:9070/deployments \
+          -H 'Content-Type: application/json' \
+          -d '{"uri":"http://local-service:9080"}'
+    depends_on:
+      restate:
+        condition: service_healthy
+      local-service:
+        condition: service_healthy
+    restart: "no"
+
+  local-api:
+    build: .
+    command: go run api/main.go
+    ports:
+      - "8081:8081"
+    environment:
+      - RESTATE_INGRESS=http://restate:8080
+    depends_on:
+      registrar:
+        condition: service_completed_successfully
+    restart: on-failure

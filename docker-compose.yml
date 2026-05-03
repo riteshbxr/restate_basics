@@ -1,0 +1,72 @@
+services:
+
+  # ── Restate server ────────────────────────────────────────────────────────────
+  # Ports:
+  #   8080 — HTTP ingress  (clients trigger workflows here)
+  #   9070 — Admin API + UI (register deployments, inspect services)
+  #   9090 — gRPC ingress  (alternative to HTTP)
+  restate:
+    image: docker.restate.dev/restatedev/restate:latest
+    ports:
+      - "8080:8080"
+      - "9070:9070"
+      - "9090:9090"
+    volumes:
+      - restate-data:/restate-data   # persist RocksDB across container restarts
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:9070/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+      start_period: 10s
+
+  # ── Workflow + activity service ───────────────────────────────────────────────
+  # Your Go HTTP server.  Restate calls INTO this — it is not a worker that polls.
+  # On startup it listens on :9080; the registrar tells Restate where to find it.
+  service:
+    image: riteshbxr/restate-poc:1.0.0
+    command: go run service/main.go
+    ports:
+      - "9080:9080"
+    environment:
+      - PORT=9080
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:9080/restate/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 20s
+
+  # ── One-shot registration ─────────────────────────────────────────────────────
+  # Tells Restate where the service lives.  Runs once, then exits 0.
+  # Downstream services wait on `service_completed_successfully`.
+  registrar:
+    image: curlimages/curl:latest
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        curl -f -X POST http://restate:9070/deployments \
+          -H 'Content-Type: application/json' \
+          -d '{"uri":"http://service:9080"}'
+    depends_on:
+      restate:
+        condition: service_healthy
+      service:
+        condition: service_healthy
+    restart: "no"
+
+  # ── REST API ──────────────────────────────────────────────────────────────────
+  api:
+    image: riteshbxr/restate-poc:1.0.0
+    command: go run api/main.go
+    ports:
+      - "8081:8081"
+    environment:
+      - RESTATE_INGRESS=http://restate:8080
+    depends_on:
+      registrar:
+        condition: service_completed_successfully
+    restart: on-failure
+
+volumes:
+  restate-data:
