@@ -127,6 +127,26 @@ The API (`api/main.go`) listens on `:8081`.
 | `GET` | `/workflows/{id}` | — | `200 {"status":"running"\|"completed","result":"…"}` | Poll workflow status |
 | `POST` | `/workflows/{id}/signal` | `{"payload":"…"}` | `200 {"ok":true}` | Send signal (resolve promise) |
 
+## Postman collection
+
+Import `proto/Restate_poc.postman_collection.json` into Postman to get three ready-to-run requests:
+
+| Request | Method | URL | Description |
+|---|---|---|---|
+| **Trigger** | `POST` | `http://localhost:8081/workflows` | Start a workflow; saves `workflow_id` as a collection variable automatically |
+| **Send Signal** | `POST` | `http://localhost:8081/workflows/{{workflow_id}}/signal` | Resolve the `email-open` promise (simulates recipient opening the email) |
+| **Fetch Info** | `GET` | `http://localhost:8081/workflows/{{workflow_id}}` | Poll workflow status (`running` / `completed`) and result |
+
+The **Trigger** request includes a test script that validates the `202` response and stores `workflow_id` in a collection variable — so **Send Signal** and **Fetch Info** work immediately after without copy-pasting the ID.
+
+**Suggested flow:**
+1. Run **Trigger** → workflow starts, `workflow_id` is saved
+2. Run **Fetch Info** → status is `running`
+3. Run **Send Signal** → resolves the email-open promise
+4. Run **Fetch Info** again → status is `completed` with the full step log
+
+To test the timeout branch instead, skip step 3 and wait for the `waitForEvent` timeout to fire.
+
 ## Triggering directly via Restate ingress (no API needed)
 
 Restate's ingress is plain HTTP — any client can call it directly:
@@ -137,10 +157,9 @@ curl -X POST http://localhost:8080/EmailWorkflow/my-run-1/Run \
   -H 'Content-Type: application/json' \
   -d @config.json
 
-# Start a workflow (non-blocking — returns immediately)
-curl -X POST http://localhost:8080/EmailWorkflow/my-run-1/Run \
+# Start a workflow (non-blocking — returns immediately with invocation ID)
+curl -X POST http://localhost:8080/EmailWorkflow/my-run-1/Run/send \
   -H 'Content-Type: application/json' \
-  -H 'Prefer: respond-async' \
   -d @config.json
 
 # Send a signal
